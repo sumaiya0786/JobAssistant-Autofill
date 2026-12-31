@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import api, { apiError, API_BASE } from "@/lib/api";
+import api, { apiError } from "@/lib/api";
 import { Layout, PageHeader } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,15 +25,16 @@ function Chips({ items, testid }) {
 export default function Resume() {
   const [resumes, setResumes] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [label, setLabel] = useState("General Resume");
   const fileRef = useRef();
 
-  const load = () => {
-    setLoading(true);
-    api.get("/resume").then((res) => setResumes(res.data.resumes)).finally(() => setLoading(false));
-  };
-  useEffect(load, []);
+  const load = useCallback(() => {
+    setLoading(true); setError("");
+    return api.get("/resume").then(res => setResumes(res.data.resumes || [])).catch(err => setError(apiError(err))).finally(() => setLoading(false));
+  }, []);
+  useEffect(() => { load(); }, [load]);
 
   const upload = async (e) => {
     const file = e.target.files?.[0];
@@ -44,9 +45,9 @@ export default function Resume() {
     fd.append("resume", file);
     fd.append("label", label);
     try {
-      await api.post("/resume/upload", fd, { headers: { "Content-Type": "multipart/form-data" } });
+      const { data } = await api.post("/resume/upload", fd, { timeout: 60000 });
+      setResumes(prev => [data.resume, ...prev.map(r => r.label === data.resume.label ? {...r, isActive:false} : r)]);
       toast.success("Resume uploaded and parsed");
-      load();
     } catch (err) {
       toast.error(apiError(err));
     } finally {
@@ -56,13 +57,16 @@ export default function Resume() {
   };
 
   const view = async (id) => {
+    const viewer = window.open("about:blank", "_blank");
     try {
-      const res = await fetch(`${API_BASE}/resume/${id}/file`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem("ja_token")}` },
-      });
-      const blob = await res.blob();
-      window.open(URL.createObjectURL(blob), "_blank");
+      if (!viewer) throw new Error("Pop-up blocked");
+      viewer.opener = null;
+      const { data: blob } = await api.get(`/resume/${id}/file`, { responseType: "blob" });
+      const url = URL.createObjectURL(blob);
+      viewer.location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch {
+      viewer?.close();
       toast.error("Could not open resume");
     }
   };
@@ -71,7 +75,7 @@ export default function Resume() {
     try {
       await api.delete(`/resume/${id}`);
       toast.success("Resume deleted");
-      load();
+      setResumes(prev => prev.filter(r => r._id !== id));
     } catch (err) {
       toast.error(apiError(err));
     }
@@ -96,7 +100,7 @@ export default function Resume() {
         </div>
       </div>
 
-      {loading ? (
+      {error ? <div role="alert" className="py-8 text-muted-foreground">{error} <Button variant="outline" onClick={load}>Retry</Button></div> : loading ? (
         <div className="py-16 text-center text-muted-foreground">Loading…</div>
       ) : resumes.length === 0 ? (
         <div className="border border-dashed border-border rounded-lg p-16 text-center">

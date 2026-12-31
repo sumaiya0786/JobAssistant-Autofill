@@ -1,8 +1,7 @@
 // REST client for the JobAssist extension.
-// Users do NOT need to enter the backend URL manually.
-// Change PRODUCTION_BACKEND_URL to your actual deployed backend URL.
+// Configure the backend URL in the popup; no API keys are included.
 
-const PRODUCTION_BACKEND_URL = "https://your-backend-domain.com";
+const PRODUCTION_BACKEND_URL = "";
 
 const Api = {
 
@@ -13,11 +12,14 @@ const Api = {
 
     const url = savedUrl || PRODUCTION_BACKEND_URL;
 
-    return url.replace(/\/$/, "") + "/api";
+    if (!url) throw new Error("Enter your JobAssist backend URL in the extension.");
+    const parsed = new URL(url);
+    if (parsed.username || parsed.password || parsed.search || parsed.hash || (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && ["localhost","127.0.0.1"].includes(parsed.hostname)))) throw new Error("Use a valid HTTPS backend URL (HTTP is allowed for localhost).");
+    return parsed.href.replace(/\/+$/, "").replace(/\/api$/, "") + "/api";
   },
 
 
-  async request(path, { method = "GET", body, isForm = false } = {}) {
+  async request(path, { method = "GET", body, isForm = false, timeout = 15000 } = {}) {
 
     const base = await this.base();
 
@@ -29,7 +31,7 @@ const Api = {
 
     const headers = {};
 
-    if (token) {
+    if (token && path !== "/auth/login") {
       headers.Authorization = `Bearer ${token}`;
     }
 
@@ -37,7 +39,11 @@ const Api = {
       headers["Content-Type"] = "application/json";
     }
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
     const res = await fetch(base + path, {
+      signal: controller.signal,
       method,
       headers,
       body: isForm
@@ -50,12 +56,15 @@ const Api = {
     const data = await res.json().catch(() => ({}));
 
     if (!res.ok) {
-      throw new Error(
-        data.error || `Request failed (${res.status})`
-      );
+      const error = new Error(data.error || `Request failed (${res.status})`);
+      error.status = res.status;
+      if (res.status === 401 && token && path !== "/auth/login" && token === await window.JA_Storage.getToken()) await window.JA_Storage.clearAuth();
+      throw error;
     }
 
     return data;
+    } catch (err) { if (err.name === "AbortError") throw new Error("Server took too long. Try again."); throw err; }
+    finally { clearTimeout(timer); }
   },
 
 
@@ -98,7 +107,7 @@ const Api = {
   // -----------------------------
 
   listResumes() {
-    return this.request("/resume");
+    return this.request("/resume?summary=1");
   },
 
 
@@ -108,6 +117,7 @@ const Api = {
 
   matchJob(payload) {
     return this.request("/job/match", {
+      timeout: 60000,
       method: "POST",
       body: payload,
     });
@@ -128,6 +138,7 @@ const Api = {
 
   formMapping(fields) {
     return this.request("/ai/form-mapping", {
+      timeout: 2500,
       method: "POST",
       body: {
         fields,

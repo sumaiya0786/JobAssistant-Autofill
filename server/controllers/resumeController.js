@@ -48,8 +48,9 @@ function sanitize(r) {
 
 async function listResumes(req, res, next) {
   try {
-    const resumes = await Resume.find({ userId: req.userId }).sort({ createdAt: -1 });
-    res.json({ resumes: resumes.map(sanitize) });
+    const projection = req.query.summary === "1" ? "_id label isActive" : "-dataBase64";
+    const resumes = await Resume.find({ userId: req.userId }).select(projection).sort({ createdAt: -1 }).lean();
+    res.json({ resumes });
   } catch (err) {
     next(err);
   }

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import api from "@/lib/api";
+import api, { apiError } from "@/lib/api";
 import { Layout } from "@/components/Layout";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -86,7 +86,11 @@ function StatCard({
 export default function Dashboard() {
   const [completion, setCompletion] = useState(0);
   const [resumeCount, setResumeCount] = useState(0);
-  const [analytics, setAnalytics] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [search, setSearch] = useState("");
+  const [notifications, setNotifications] = useState(false);
+  const searchRef = useRef(null);
   const [apps, setApps] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -94,20 +98,41 @@ export default function Dashboard() {
   const { user } = useAuth();
 
   useEffect(() => {
-    Promise.all([
-      api.get("/profile/completion"),
-      api.get("/resume"),
-      api.get("/applications/analytics"),
-      api.get("/applications"),
-    ])
-      .then(([completionResponse, resumeResponse, analyticsResponse, appsResponse]) => {
-        setCompletion(completionResponse.data.percent || 0);
-        setResumeCount(resumeResponse.data.resumes?.length || 0);
-        setAnalytics(analyticsResponse.data);
-        setApps(appsResponse.data.applications || []);
-      })
-      .finally(() => setLoading(false));
+    let active = true;
+    setLoading(true);
+    setLoadError("");
+    // Each section loads independently; only one application-list request is needed.
+    const report = err => { if (active) setLoadError(apiError(err)); };
+    api.get("/profile/completion").then(r => { if (active) setCompletion(r.data.percent ?? 0); }).catch(report);
+    api.get("/resume?summary=1").then(r => { if (active) setResumeCount(r.data.resumes?.length || 0); }).catch(report);
+    api.get("/applications").then(r => { if (active) setApps(r.data.applications || []); })
+      .catch(report).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [attempt]);
+
+  useEffect(() => {
+    const shortcut = e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && searchRef.current?.offsetParent) {
+        e.preventDefault();
+        searchRef.current.focus();
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
   }, []);
+
+  const analytics = useMemo(() => {
+    const now = Date.now(), week = now - 7 * 86400000, month = now - 30 * 86400000;
+    const scores = apps.filter(a => Number(a.matchScore) > 0).map(a => Number(a.matchScore));
+    const interviews = apps.filter(a => ["Interview", "Offer"].includes(a.status)).length;
+    const applied = apps.filter(a => ["Applied", "Interview", "Offer", "Rejected"].includes(a.status)).length;
+    return {
+      thisWeek: apps.filter(a => new Date(a.createdAt).getTime() >= week).length,
+      thisMonth: apps.filter(a => new Date(a.createdAt).getTime() >= month).length,
+      avgMatch: scores.length ? Math.round(scores.reduce((a,b) => a+b, 0) / scores.length) : 0,
+      interviews, interviewRate: applied ? Math.round(interviews/applied*100) : 0
+    };
+  }, [apps]);
 
   const recentApps = apps.slice(0, 5);
 
@@ -132,6 +157,7 @@ export default function Dashboard() {
 
     apps.forEach((app) => {
       const score = Number(app.matchScore || 0);
+      if (score <= 0 || !Number.isFinite(score)) return;
 
       if (score >= 80) {
         groups.high++;
@@ -152,6 +178,12 @@ export default function Dashboard() {
     0
   );
 
+  const ringStops = [scoreGroups.high, scoreGroups.good, scoreGroups.medium, scoreGroups.low].map((_,i,values) =>
+    totalScored ? values.slice(0,i+1).reduce((a,b) => a+b,0)/totalScored*100 : 0
+  );
+  const ringBackground = totalScored
+    ? `conic-gradient(#22c55e 0 ${ringStops[0]}%, #06b6d4 ${ringStops[0]}% ${ringStops[1]}%, #8b5cf6 ${ringStops[1]}% ${ringStops[2]}%, #475569 ${ringStops[2]}% 100%)`
+    : "#334155";
   const maxBar = Math.max(
     ...apps.slice(0, 12).map((app) => Number(app.matchScore || 0)),
     1
@@ -169,28 +201,36 @@ export default function Dashboard() {
       {/* -------------------------------------------------- */}
 
       <div className="mb-4 flex items-center justify-between gap-4">
-        <div className="hidden h-11 max-w-xl flex-1 items-center gap-3 rounded-xl border border-white/[0.08] bg-[#0b1927]/80 px-4 md:flex">
+        <form onSubmit={e => { e.preventDefault(); navigate("/applications" + (search.trim() ? "?q=" + encodeURIComponent(search.trim()) : "")); }} className="hidden h-11 max-w-xl flex-1 items-center gap-3 rounded-xl border border-white/[0.08] bg-[#0b1927]/80 px-4 md:flex">
           <Search className="h-4 w-4 text-slate-500" />
 
           <input
             className="w-full bg-transparent text-sm text-white outline-none placeholder:text-slate-500"
-            placeholder="Search jobs, companies, or keywords..."
+            ref={searchRef}
+            value={search} onChange={e => setSearch(e.target.value)}
+            aria-label="Search tracked applications"
+            placeholder="Search tracked jobs or companies..."
           />
 
           <span className="rounded-md bg-white/[0.05] px-2 py-1 text-[10px] text-slate-500">
             Ctrl K
           </span>
-        </div>
+        </form>
 
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex items-center gap-3 relative">
           <button
-            type="button"
+            type="button" aria-label="Workspace updates" aria-expanded={notifications} onClick={() => setNotifications(v => !v)}
             className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0b1927] text-slate-400 transition hover:text-white"
           >
             <Bell className="h-5 w-5" />
-            <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-red-400" />
+            {!loading && (completion < 100 || interviewCount > 0) && <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-emerald-400" />}
           </button>
 
+          {notifications && <div className="absolute right-12 top-12 z-30 w-64 rounded-xl border border-white/10 bg-[#0b1927] p-4 shadow-xl">
+            <div className="font-semibold text-sm mb-3">Workspace updates</div>
+            <button className="block text-left text-sm text-slate-300 hover:text-white" onClick={() => navigate("/profile")}>Profile completion: {completion}%</button>
+            <button className="mt-3 block text-left text-sm text-slate-300 hover:text-white" onClick={() => navigate("/applications")}>{interviewCount} interview / offer stage</button>
+          </div>}
           <div className="flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.1] bg-gradient-to-br from-slate-600 to-slate-800 font-semibold">
             {(user?.name || "U").charAt(0).toUpperCase()}
           </div>
@@ -201,6 +241,7 @@ export default function Dashboard() {
       {/* HERO */}
       {/* -------------------------------------------------- */}
 
+      {loadError && <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-amber-400/25 bg-amber-400/5 p-3 text-sm text-amber-200"><span>{loadError}</span><button className="shrink-0 font-semibold" onClick={() => setAttempt(n => n + 1)}>Retry</button></div>}
       <section className="relative mb-4 min-h-[230px] overflow-hidden rounded-2xl border border-cyan-300/20 bg-gradient-to-br from-[#102538] via-[#091722] to-[#07111c] p-7">
         <div className="pointer-events-none absolute -right-20 -top-32 h-80 w-80 rounded-full bg-cyan-400/10 blur-3xl" />
 
@@ -274,7 +315,7 @@ export default function Dashboard() {
         <StatCard
           icon={FileText}
           title="Total Applications"
-          value={apps.length}
+          value={loading ? "–" : apps.length}
           sub={`${analytics?.thisMonth ?? 0} this month`}
           iconClass="bg-emerald-500/20 shadow-lg shadow-emerald-500/20"
           glowClass="bg-emerald-400/20"
@@ -283,7 +324,7 @@ export default function Dashboard() {
         <StatCard
           icon={Building2}
           title="Companies Applied"
-          value={companiesCount}
+          value={loading ? "–" : companiesCount}
           sub={`${analytics?.thisWeek ?? 0} this week`}
           iconClass="bg-blue-500/20 shadow-lg shadow-blue-500/20"
           glowClass="bg-blue-400/20"
@@ -292,7 +333,7 @@ export default function Dashboard() {
         <StatCard
           icon={Target}
           title="Average Match Score"
-          value={analytics ? `${analytics.avgMatch}%` : "–"}
+          value={loading ? "–" : `${analytics.avgMatch}%`}
           sub="across scored jobs"
           iconClass="bg-purple-500/20 shadow-lg shadow-purple-500/20"
           glowClass="bg-purple-400/20"
@@ -301,7 +342,7 @@ export default function Dashboard() {
         <StatCard
           icon={Award}
           title="Interviews"
-          value={interviewCount}
+          value={loading ? "–" : interviewCount}
           sub={`${analytics?.interviewRate ?? 0}% interview rate`}
           iconClass="bg-orange-500/20 shadow-lg shadow-orange-500/20"
           glowClass="bg-orange-400/20"
@@ -403,8 +444,8 @@ export default function Dashboard() {
             <Target className="h-5 w-5 text-slate-500" />
           </div>
 
-          <div className="mt-6 flex items-center gap-6">
-            <div className="relative flex h-36 w-36 shrink-0 items-center justify-center rounded-full bg-[conic-gradient(#22c55e_0_40%,#06b6d4_40%_70%,#8b5cf6_70%_88%,#475569_88%_100%)] p-[12px]">
+          <div className="mt-6 flex flex-wrap items-center gap-6">
+            <div className="relative flex h-36 w-36 shrink-0 items-center justify-center rounded-full p-[12px]" style={{ background: ringBackground }}>
               <div className="flex h-full w-full flex-col items-center justify-center rounded-full bg-[#0b1927]">
                 <span className="text-2xl font-bold text-white">
                   {totalScored}

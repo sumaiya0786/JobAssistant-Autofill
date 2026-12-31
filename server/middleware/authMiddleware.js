@@ -15,7 +15,7 @@ async function authMiddleware(req, res, next) {
       return res.status(401).json({ error: "Invalid token" });
     }
 
-    const user = await User.findById(payload.sub).select("-passwordHash");
+    const user = await User.findById(payload.sub).select("name email").lean();
     if (!user) return res.status(401).json({ error: "User not found" });
     req.user = user;
     req.userId = user._id;

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -9,7 +10,7 @@ import {
   Bookmark,
   Puzzle,
   LogOut,
-  Sparkles,
+  Sparkles, Menu, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -26,6 +27,7 @@ const NAV = [
 export function Layout({ children }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#06101a] text-white">
@@ -37,11 +39,12 @@ export function Layout({ children }) {
       </div>
 
       {/* Sidebar */}
-      <aside className="fixed left-0 top-0 z-40 hidden h-screen w-64 border-r border-white/[0.07] bg-[#07121e]/95 backdrop-blur-xl md:flex md:flex-col">
+      {mobileOpen && <button aria-label="Close navigation" onClick={() => setMobileOpen(false)} className="fixed inset-0 z-30 bg-black/50 md:hidden" />}
+      <aside className={`fixed left-0 top-0 z-40 flex h-dvh w-64 flex-col border-r border-white/[0.07] bg-[#07121e]/95 transition-transform md:translate-x-0 ${mobileOpen ? "translate-x-0 visible" : "-translate-x-full invisible md:visible"}`}>
         {/* Logo */}
-        <div className="border-b border-white/[0.07] px-6 py-5">
+        <div className="relative shrink-0 border-b border-white/[0.07] px-6 py-5">
           <button
-            onClick={() => navigate("/")}
+            onClick={() => { setMobileOpen(false); navigate("/"); }}
             className="flex items-center gap-3"
             data-testid="sidebar-logo"
           >
@@ -60,8 +63,9 @@ export function Layout({ children }) {
           </button>
         </div>
 
+        {mobileOpen && <button className="absolute right-2 top-2 md:hidden text-slate-400" aria-label="Close navigation" onClick={() => setMobileOpen(false)}><X className="h-5 w-5" /></button>}
         {/* Navigation */}
-        <nav className="flex-1 overflow-y-auto px-3 py-5">
+        <nav className="min-h-0 flex-1 overflow-y-auto px-3 py-5">
           <div className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
             Workspace
           </div>
@@ -70,6 +74,7 @@ export function Layout({ children }) {
             {NAV.map((n) => (
               <NavLink
                 key={n.to}
+                onClick={() => setMobileOpen(false)}
                 to={n.to}
                 end={n.end}
                 data-testid={`nav-${n.id}`}
@@ -86,29 +91,28 @@ export function Layout({ children }) {
               </NavLink>
             ))}
           </div>
-        </nav>
-
-        {/* Upgrade card */}
-        <div className="mx-3 mb-4 rounded-2xl border border-purple-400/20 bg-gradient-to-br from-purple-500/10 via-indigo-500/10 to-transparent p-4">
+        {/* Extension card */}
+        <div className="mt-5 rounded-2xl border border-purple-400/20 bg-gradient-to-br from-purple-500/10 via-indigo-500/10 to-transparent p-4">
           <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-orange-400 to-purple-500">
             <Sparkles className="h-4 w-4 text-white" />
           </div>
 
           <div className="text-sm font-semibold text-white">
-            JobAssist Pro
+            JobAssist Extension
           </div>
 
           <p className="mt-1 text-[11px] leading-5 text-slate-400">
-            Unlock advanced job insights and smarter matching.
+            Autofill supported application forms in your browser.
           </p>
 
-          <button className="mt-3 w-full rounded-lg bg-gradient-to-r from-purple-400 to-violet-500 py-2 text-xs font-semibold text-white transition hover:opacity-90">
-            Upgrade
+          <button onClick={() => {setMobileOpen(false); navigate("/extension");}} className="mt-3 w-full rounded-lg bg-gradient-to-r from-purple-400 to-violet-500 py-2 text-xs font-semibold text-white transition hover:opacity-90">
+            Get extension
           </button>
         </div>
 
+        </nav>
         {/* User */}
-        <div className="border-t border-white/[0.07] p-4">
+        <div className="shrink-0 border-t border-white/[0.07] p-4">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-slate-600 to-slate-800 text-sm font-semibold">
               {(user?.name || "U").charAt(0).toUpperCase()}
@@ -140,6 +144,7 @@ export function Layout({ children }) {
       {/* Main */}
       <main className="relative min-w-0 overflow-x-hidden md:ml-64">
         <div className="mx-auto w-full max-w-[1500px] min-w-0 px-4 py-5 sm:px-6 lg:px-7">
+          <div className="mb-4 flex items-center gap-3 md:hidden"><button type="button" aria-label="Open navigation" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)} className="rounded-lg border border-white/10 p-2 text-slate-300"><Menu className="h-5 w-5" /></button><span className="font-semibold">JobAssist</span></div>
           {children}
         </div>
       </main>

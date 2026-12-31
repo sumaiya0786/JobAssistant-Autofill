@@ -2,7 +2,7 @@ const Application = require("../models/Application");
 
 async function listApplications(req, res, next) {
   try {
-    const apps = await Application.find({ userId: req.userId }).sort({ updatedAt: -1 });
+    const apps = await Application.find({ userId: req.userId }).sort({ updatedAt: -1 }).lean();
     res.json({ applications: apps, statuses: Application.STATUSES });
   } catch (err) {
     next(err);
@@ -37,7 +37,7 @@ async function updateApplication(req, res, next) {
     const app = await Application.findOneAndUpdate(
       { _id: req.params.id, userId: req.userId },
       { $set: update },
-      { new: true }
+      { new: true, runValidators: true }
     );
     if (!app) return res.status(404).json({ error: "Application not found" });
     res.json({ application: app });
@@ -59,7 +59,7 @@ async function deleteApplication(req, res, next) {
 // GET /api/applications/analytics
 async function analytics(req, res, next) {
   try {
-    const apps = await Application.find({ userId: req.userId });
+    const apps = await Application.find({ userId: req.userId }).select("createdAt matchScore status").lean();
     const now = new Date();
     const weekAgo = new Date(now.getTime() - 7 * 864e5);
     const monthAgo = new Date(now.getTime() - 30 * 864e5);

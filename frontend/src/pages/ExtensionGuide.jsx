@@ -1,3 +1,5 @@
+import { toast } from "sonner";
+import { API_BASE } from "@/lib/api";
 import { Layout, PageHeader } from "@/components/Layout";
 import {
   Button
@@ -94,6 +96,11 @@ export default function ExtensionGuide() {
         </div>
       </div>
 
+      <div className="border border-border bg-card rounded-lg p-5 mb-8">
+        <h3 className="font-semibold">Connect the Chrome extension</h3>
+        <p className="mt-2 text-sm text-muted-foreground">Extract the downloaded ZIP and load its folder in chrome://extensions with Developer mode enabled. Sign in with your existing JobAssist account.</p>
+        {API_BASE.startsWith("http") && <div className="mt-3 flex flex-wrap items-center gap-2 text-sm"><span className="text-muted-foreground">Backend URL:</span><code className="break-all text-primary">{API_BASE.replace(/\/api$/, "")}</code><Button size="sm" variant="outline" onClick={async () => {try {await navigator.clipboard.writeText(API_BASE.replace(/\/api$/, "")); toast.success("Backend URL copied");} catch { toast.error("Copy the URL manually."); }}}>Copy URL</Button></div>}
+      </div>
       <div className="grid md:grid-cols-3 gap-4 mb-8">
         {FEATURES.map((f) => (
           <div

@@ -53,7 +53,7 @@ const FormDetector = {
       "tel",
       "url",
       "number",
-      "search",
+      "date",
       ""
     ].includes(type);
   },
@@ -64,6 +64,8 @@ const FormDetector = {
     // 1. Normal HTML <label for="">
     // ------------------------------------------
 
+    const explicit = Array.from(el.labels || []).map(label => label.textContent.trim()).filter(Boolean).join(" ");
+    if (explicit) return explicit.slice(0,150);
     if (el.id) {
 
       try {
@@ -197,41 +199,25 @@ const FormDetector = {
     }
 
 
-    // Parent context
+    // Limit context extraction to small containers (never clone huge page sections).
     let parent = el.parentElement;
-
-    for (let i = 0; parent && i < 4; i++) {
-
-      const clone = parent.cloneNode(true);
-
-      clone
-        .querySelectorAll(
-          'input, textarea, select, [role="textbox"], [contenteditable="true"], button'
-        )
-        .forEach(n => n.remove());
-
-      const text = (clone.innerText || clone.textContent || "")
-        .replace(/\s+/g, " ")
-        .trim();
-
-      if (text && text.length < 200) {
-        return text;
-      }
-
-      parent = parent.parentElement;
+    for (let i = 0; parent && i < 2; i++, parent=parent.parentElement) {
+      if (parent.childElementCount > 12) break;
+      const text = Array.from(parent.childNodes).filter(n => n.nodeType === 3 || (n.nodeType === 1 && n.matches("label,legend,p,span")))
+        .map(n => n.textContent || "").join(" ").replace(/\s+/g," ").trim();
+      if (text && text.length < 150) return text;
     }
-
     return "";
   },
 
 
   descriptor(el) {
-
+    const label = this.labelFor(el);
     return {
 
       el,
 
-      label: this.labelFor(el),
+      label,
 
       placeholder:
         el.getAttribute("placeholder") || "",
@@ -261,7 +247,7 @@ const FormDetector = {
         (el.type || el.tagName || "").toLowerCase(),
 
       nearbyText:
-        this.nearbyText(el),
+        label ? "" : this.nearbyText(el),
 
       tag:
         el.tagName.toLowerCase()
@@ -271,15 +257,16 @@ const FormDetector = {
 
   detectFields() {
 
-    const nodes = Array.from(
-      document.querySelectorAll(this.FILLABLE)
-    );
+    const nodes = Array.from(document.querySelectorAll(this.FILLABLE))
+      .filter(el => !el.closest("#jobassist-root, [data-ja-ignore], [inert]"))
+      .filter(el => !el.closest("form")?.querySelector('input[type="password"]'))
+      .filter(el => ["INPUT","TEXTAREA","SELECT"].includes(el.tagName) || (el.isContentEditable && !el.parentElement?.isContentEditable));
 
     return nodes
 
-      .filter(el => this.isVisible(el))
-
       .filter(el => this.isFillableType(el))
+
+      .filter(el => this.isVisible(el))
 
       .filter(el => !el.disabled)
 
@@ -300,12 +287,6 @@ const FormDetector = {
           "checkbox",
           "radio"
         ].includes(type);
-      })
-
-      // Avoid duplicate detection
-      .filter((el, index, arr) => {
-
-        return arr.indexOf(el) === index;
       })
 
       .map(el => this.descriptor(el));

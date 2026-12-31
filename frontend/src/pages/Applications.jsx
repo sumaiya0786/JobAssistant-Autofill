@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import api, { apiError } from "@/lib/api";
 import { Layout, PageHeader } from "@/components/Layout";
@@ -25,37 +26,49 @@ const STATUS_COLORS = {
 export default function Applications() {
   const [apps, setApps] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useSearchParams();
+  const search = query.get("q") || "";
+  const filteredApps = apps.filter(a => [a.company,a.role,a.notes].some(v => String(v || "").toLowerCase().includes(search.toLowerCase())));
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState({});
+  const locked = useRef(new Set());
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ company: "", role: "", jobUrl: "", dateApplied: "", matchScore: "", notes: "", status: "Saved" });
 
-  const load = () => {
-    setLoading(true);
-    api.get("/applications").then((res) => setApps(res.data.applications)).finally(() => setLoading(false));
-  };
-  useEffect(load, []);
+  const load = useCallback(() => {
+    setLoading(true); setError("");
+    return api.get("/applications").then(res => setApps(res.data.applications || [])).catch(err => setError(apiError(err))).finally(() => setLoading(false));
+  }, []);
+  useEffect(() => { load(); }, [load]);
 
   const create = async () => {
-    if (!form.company) { toast.error("Company is required"); return; }
+    if (saving) return;
+    if (!form.company.trim()) { toast.error("Company is required"); return; }
+    setSaving(true);
     try {
-      await api.post("/applications", { ...form, matchScore: Number(form.matchScore) || 0 });
+      const { data } = await api.post("/applications", { ...form, company: form.company.trim(), matchScore: Number(form.matchScore) || 0 });
+      setApps(prev => [data.application, ...prev]);
       toast.success("Application added");
       setOpen(false);
       setForm({ company: "", role: "", jobUrl: "", dateApplied: "", matchScore: "", notes: "", status: "Saved" });
-      load();
     } catch (err) {
       toast.error(apiError(err));
-    }
+    } finally { setSaving(false); }
   };
 
   const updateStatus = async (id, status) => {
+    if (locked.current.has(id)) return;
+    locked.current.add(id); setPending(p => ({...p,[id]:true}));
+    const previous = apps.find(a => a._id === id)?.status;
     setApps((prev) => prev.map((a) => (a._id === id ? { ...a, status } : a)));
     try {
       await api.put(`/applications/${id}`, { status });
       toast.success(`Status → ${status}`);
     } catch (err) {
       toast.error(apiError(err));
-      load();
-    }
+      setApps(prev => prev.map(a => a._id === id ? {...a,status:previous} : a));
+    } finally { locked.current.delete(id); setPending(p => ({...p,[id]:false})); }
   };
 
   const remove = async (id) => {
@@ -103,19 +116,20 @@ export default function Applications() {
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-                <Button onClick={create} data-testid="save-application-button">Save</Button>
+                <Button onClick={create} disabled={saving} data-testid="save-application-button">{saving ? "Saving…" : "Save"}</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
         }
       />
 
-      {loading ? (
+      <div className="mb-4"><Input placeholder="Search tracked applications" aria-label="Search tracked applications" value={search} onChange={e => setQuery(e.target.value ? {q:e.target.value} : {}, {replace:true})} className="max-w-sm" /></div>
+      {error ? <div role="alert" className="p-6 text-muted-foreground">{error} <Button onClick={load} variant="outline">Retry</Button></div> : loading ? (
         <div className="py-16 text-center text-muted-foreground">Loading…</div>
-      ) : apps.length === 0 ? (
+      ) : filteredApps.length === 0 ? (
         <div className="border border-dashed border-border rounded-lg p-16 text-center">
           <ListChecks className="h-10 w-10 mx-auto text-muted-foreground mb-3" />
-          <p className="font-medium">No applications tracked</p>
+          <p className="font-medium">{search ? "No matching applications" : "No applications tracked"}</p>
           <p className="text-sm text-muted-foreground mt-1">Add one manually or send jobs here from the Job Analyzer.</p>
         </div>
       ) : (
@@ -131,7 +145,7 @@ export default function Applications() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {apps.map((a) => (
+              {filteredApps.map((a) => (
                 <TableRow key={a._id} data-testid={`app-row-${a._id}`}>
                   <TableCell className="font-medium">
                     <div className="flex items-center gap-1.5">
@@ -142,7 +156,7 @@ export default function Applications() {
                   <TableCell className="text-muted-foreground">{a.role || "—"}</TableCell>
                   <TableCell>{a.matchScore > 0 ? <span className="font-medium text-primary">{a.matchScore}%</span> : "—"}</TableCell>
                   <TableCell>
-                    <Select value={a.status} onValueChange={(v) => updateStatus(a._id, v)}>
+                    <Select disabled={!!pending[a._id]} value={a.status} onValueChange={(v) => updateStatus(a._id, v)}>
                       <SelectTrigger className={`h-8 w-32 border-0 rounded-full ${STATUS_COLORS[a.status]}`} data-testid={`status-select-${a._id}`}>
                         <SelectValue />
                       </SelectTrigger>
@@ -150,7 +164,7 @@ export default function Applications() {
                     </Select>
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button size="sm" variant="ghost" className="text-muted-foreground hover:text-destructive" onClick={() => remove(a._id)} data-testid={`delete-app-${a._id}`}>
+                    <Button size="sm" variant="ghost" className="text-muted-foreground hover:text-destructive" disabled={!!pending[a._id]} onClick={() => remove(a._id)} data-testid={`delete-app-${a._id}`}>
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </TableCell>
