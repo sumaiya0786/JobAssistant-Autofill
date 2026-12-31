@@ -41,6 +41,58 @@ Built using Node.js, Express.js, and Mongoose.
 - Resume parsing and form mapping services.
 - Protected API endpoints.
 
+## How it works
+
+JobAssist combines a browser-side autofill engine with an authenticated backend. The Chrome extension detects and maps form fields locally first, while the server handles profile synchronization, PDF resume parsing, job description analysis, matching, and application tracking.
+
+```mermaid
+flowchart TB
+    USER(["Job seeker"])
+    USER --> WEB["React web dashboard<br/>Profile, resume, job analyzer, tracker"]
+    USER --> EXT["Chrome extension (Manifest V3)<br/>Job application page"]
+
+    WEB <-->|"HTTPS REST + JWT"| API["Node.js + Express API<br/>Authentication and user-scoped routes"]
+    EXT <-->|"Profile sync and job analysis"| API
+
+    EXT --> DETECT["DOM field detection<br/>Local rule-based mapping"]
+    DETECT --> CHECK{"Confident, safe field?"}
+    CHECK -->|Yes| FILL["Fill empty fields using saved profile"]
+    CHECK -->|"Unclear labels"| MAP["Backend form mapping<br/>Rule-based fallback via REST"]
+    MAP -->|"If safely resolved"| FILL
+    CHECK -->|"Sensitive or already filled"| REVIEW["User reviews all fields<br/>Manual submission only"]
+    MAP -->|"Still unclear"| REVIEW
+    FILL --> REVIEW
+
+    API <--> DATA["Profile, resume and application services<br/>PDF parsing and tracking"]
+    DATA <--> DB[("MongoDB Atlas<br/>User profiles, resumes, jobs, applications")]
+
+    API --> JOB["Job description analysis<br/>User-scoped response cache"]
+    JOB --> PROVIDER{"AI_PROVIDER"}
+    PROVIDER -->|"gemini"| GEM["Google Gemini API<br/>Structured job requirements"]
+    PROVIDER -->|"mock"| RULE["Deterministic keyword extraction"]
+    GEM --> MATCH["Resume-job matching engine<br/>70% skills · 15% education · 15% experience"]
+    RULE --> MATCH
+    DB -->|"Profile and active parsed resume"| MATCH
+    MATCH --> RESULT["Match score, skill gaps and suggestions"]
+    RESULT -->|"JSON via API"| WEB
+
+    classDef client fill:#10283b,stroke:#38bdf8,color:#eaf8ff
+    classDef backend fill:#192336,stroke:#818cf8,color:#eef2ff
+    classDef ai fill:#29223d,stroke:#a78bfa,color:#f5f0ff
+    classDef success fill:#12352d,stroke:#34d399,color:#d1fae5
+    classDef database fill:#172e2a,stroke:#2dd4bf,color:#e0fff8
+    class USER,WEB,EXT,DETECT,CHECK client
+    class API,DATA,MAP backend
+    class JOB,PROVIDER,GEM,RULE,MATCH ai
+    class DB database
+    class FILL,REVIEW,RESULT success
+```
+
+- **Smart autofill:** The browser fills confident, supported fields from the user's saved profile. Only unresolved, non-sensitive field descriptors are sent to the backend rule-based mapper; existing values and sensitive fields are left for manual review.
+- **Job analysis:** The configured AI provider extracts the job requirements using Gemini or the deterministic mock extractor. The matching engine independently compares those requirements with actual profile and resume information.
+- **Match score:** A transparent weighted calculation combines skills (70%), education (15%), and experience (15%). It is an advisory estimate, not an employer's hiring decision.
+- **Data and control:** JWT-protected API routes scope data by user, and the Gemini API key stays on the backend. The user reviews and submits every application manually. Google sign-in is optional and requires OAuth configuration.
+
 ## Tech Stack
 
 | Component | Technologies |
