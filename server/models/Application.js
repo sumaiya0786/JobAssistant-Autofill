@@ -16,5 +16,6 @@ const ApplicationSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+ApplicationSchema.index({ userId: 1, updatedAt: -1 });
 ApplicationSchema.statics.STATUSES = STATUSES;
 module.exports = mongoose.model("Application", ApplicationSchema);

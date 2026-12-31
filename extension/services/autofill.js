@@ -1,655 +1,118 @@
-// Autofill engine.
-// Maps detected fields to saved profile values and fills them.
-// Never touches submit buttons.
-
+// Profile-based autofill. Never changes submit controls, existing values, or sensitive fields.
 const Autofill = {
-
-  // --------------------------------------------------
-  // Set a normal input/textarea value.
-  // Uses the native setter so React/Vue/Angular forms
-  // detect the change correctly.
-  // --------------------------------------------------
-
-  setValue(el, value) {
-
-    if (!el || value == null) {
-      return false;
-    }
-
-    if (el.tagName === "SELECT") {
-      return this.setSelect(el, value);
-    }
-
-    const text = String(value);
-
-    if (!text.trim()) {
-      return false;
-    }
-
-    const proto =
-      el.tagName === "TEXTAREA"
-        ? window.HTMLTextAreaElement.prototype
-        : window.HTMLInputElement.prototype;
-
-    const setter =
-      Object.getOwnPropertyDescriptor(
-        proto,
-        "value"
-      )?.set;
-
-    try {
-
-      if (setter) {
-        setter.call(el, text);
-      } else {
-        el.value = text;
-      }
-
-    } catch (e) {
-
-      try {
-        el.value = text;
-      } catch {
-        return false;
-      }
-    }
-
-    // React / Vue / Angular friendly events.
-    el.dispatchEvent(
-      new Event("input", {
-        bubbles: true,
-        composed: true
-      })
-    );
-
-    el.dispatchEvent(
-      new Event("change", {
-        bubbles: true,
-        composed: true
-      })
-    );
-
-    el.dispatchEvent(
-      new Event("blur", {
-        bubbles: true,
-        composed: true
-      })
-    );
-
-    return true;
-  },
-
-
-  // --------------------------------------------------
-  // Select dropdown handling.
-  // --------------------------------------------------
-
-  setSelect(el, value) {
-
-    if (!el || value == null) {
-      return false;
-    }
-
-    const wanted =
-      String(value)
-        .toLowerCase()
-        .trim();
-
-    if (!wanted) {
-      return false;
-    }
-
-    const options =
-      Array.from(el.options || []);
-
-    if (!options.length) {
-      return false;
-    }
-
-    // Exact value match.
-    let option = options.find(
-      (o) =>
-        String(o.value)
-          .toLowerCase()
-          .trim() === wanted
-    );
-
-    // Exact visible text match.
-    if (!option) {
-      option = options.find(
-        (o) =>
-          String(o.textContent)
-            .toLowerCase()
-            .trim() === wanted
-      );
-    }
-
-    // Partial visible text match.
-    if (!option) {
-      option = options.find(
-        (o) =>
-          String(o.textContent)
-            .toLowerCase()
-            .trim()
-            .includes(wanted)
-      );
-    }
-
-    if (!option) {
-      return false;
-    }
-
-    el.value = option.value;
-
-    el.dispatchEvent(
-      new Event("input", {
-        bubbles: true,
-        composed: true
-      })
-    );
-
-    el.dispatchEvent(
-      new Event("change", {
-        bubbles: true,
-        composed: true
-      })
-    );
-
-    return true;
-  },
-
-
-  // --------------------------------------------------
-  // Visual feedback.
-  // --------------------------------------------------
-
-  highlight(el, ok) {
-
-    if (!el) {
-      return;
-    }
-
-    el.classList.remove(
-      "ja-filled",
-      "ja-attention"
-    );
-
-    el.classList.add(
-      ok
-        ? "ja-filled"
-        : "ja-attention"
-    );
-
-    setTimeout(() => {
-
-      el.classList.remove(
-        "ja-filled",
-        "ja-attention"
-      );
-
-    }, 2500);
-  },
-
-
-  // --------------------------------------------------
-  // Check whether this is a field that we should
-  // never automatically modify.
-  // --------------------------------------------------
-
   isProtectedField(el) {
-
-    if (!el) {
-      return true;
-    }
-
-    const tag =
-      el.tagName.toLowerCase();
-
-    const type =
-      String(el.type || "")
-        .toLowerCase();
-
-    if (
-      [
-        "button",
-        "submit",
-        "reset",
-        "file",
-        "password",
-        "hidden",
-        "checkbox",
-        "radio"
-      ].includes(type)
-    ) {
-      return true;
-    }
-
-    if (
-      [
-        "button"
-      ].includes(tag)
-    ) {
-      return true;
-    }
-
-    if (
-      el.disabled ||
-      el.readOnly
-    ) {
-      return true;
-    }
-
+    if (!el || el.disabled || el.readOnly || el.getAttribute("aria-disabled") === "true" || el.getAttribute("aria-readonly") === "true" ||
+        el.closest("#jobassist-root, [data-ja-ignore], [inert]")) return true;
+    const type = String(el.type || "").toLowerCase();
+    if (["button","submit","reset","file","password","hidden","checkbox","radio","search"].includes(type)) return true;
+    if (el.tagName === "BUTTON" || el.closest("form")?.querySelector('input[type="password"]')) return true;
     return false;
   },
-
-
-  // --------------------------------------------------
-  // Main autofill function.
-  // --------------------------------------------------
-
-  async run(
-    fields,
-    profile,
-    {
-      useBackendForAmbiguous = true
-    } = {}
-  ) {
-
-    const filled = [];
-    const needsAttention = [];
-
-    if (
-      !Array.isArray(fields) ||
-      !profile
-    ) {
-      return {
-        filled,
-        needsAttention,
-        total: 0
-      };
+  hasValue(el) {
+    if (el.tagName === "SELECT") {
+      const option = el.options[el.selectedIndex];
+      if (!option) return false;
+      return !!el.value && !/^(select|choose|please select|please choose)(\b|…|\.)/i.test(option.textContent.trim());
     }
-
-
-    // ----------------------------------------------
-    // First pass: local field mapping.
-    // ----------------------------------------------
-
-    const mapped = fields
-      .filter(
-        (f) =>
-          f &&
-          f.el &&
-          !this.isProtectedField(f.el)
-      )
-      .map((f) => {
-
-        let mapping;
-
-        try {
-          mapping =
-            window.JA_FieldMapper.map(f);
-        } catch (e) {
-
-          mapping = {
-            fieldKey: null,
-            confidence: 0,
-            ambiguous: true,
-            alternatives: [],
-            sensitive: false
-          };
-        }
-
-        return {
-          f,
-          m: mapping
-        };
-      });
-
-
-    // ----------------------------------------------
-    // Backend fallback for fields that local mapper
-    // could not identify.
-    // ----------------------------------------------
-
-    if (
-      useBackendForAmbiguous &&
-      window.JA_Api &&
-      typeof window.JA_Api.formMapping === "function"
-    ) {
-
-      const need =
-        mapped.filter(
-          (x) =>
-            !x.m.fieldKey ||
-            x.m.confidence < 0.35
-        );
-
-      if (need.length) {
-
-        try {
-
-          const response =
-            await window.JA_Api.formMapping(
-
-              need.map((x) => ({
-
-                label:
-                  x.f.label || "",
-
-                placeholder:
-                  x.f.placeholder || "",
-
-                name:
-                  x.f.name || "",
-
-                id:
-                  x.f.id || "",
-
-                ariaLabel:
-                  x.f.ariaLabel || "",
-
-                autocomplete:
-                  x.f.autocomplete || "",
-
-                type:
-                  x.f.type || "",
-
-                nearbyText:
-                  x.f.nearbyText || "",
-
-                semanticAttributes:
-                  x.f.semanticAttributes || ""
-
-              }))
-            );
-
-
-          const results =
-            response?.results || [];
-
-
-          need.forEach(
-            (x, index) => {
-
-              const result =
-                results[index];
-
-              if (
-                result &&
-                result.fieldKey
-              ) {
-
-                x.m = result;
-              }
-            }
-          );
-
-        } catch (e) {
-
-          // Backend unavailable.
-          // Local mapping will still be used.
-          console.debug(
-            "JobAssist: backend field mapping unavailable",
-            e
-          );
-        }
-      }
-    }
-
-
-    // ----------------------------------------------
-    // Fill fields.
-    // ----------------------------------------------
-
-    for (const { f, m } of mapped) {
-
-      if (!m || !m.fieldKey) {
-
-        needsAttention.push({
-
-          descriptor: f,
-
-          reason:
-            "unidentified",
-
-          mapping: m
-
-        });
-
-        this.highlight(
-          f.el,
-          false
-        );
-
-        continue;
-      }
-
-
-      let value = "";
-
-      try {
-
-        value =
-          window.JA_FieldMapper.resolveValue(
-            profile,
-            m.fieldKey
-          );
-
-      } catch (e) {
-
-        value = "";
-      }
-
-
-      // --------------------------------------------
-      // If profile doesn't contain this information,
-      // leave it for manual entry.
-      // --------------------------------------------
-
-      if (
-        value == null ||
-        String(value).trim() === ""
-      ) {
-
-        needsAttention.push({
-
-          descriptor: f,
-
-          reason:
-            "no-data",
-
-          mapping: m
-
-        });
-
-        this.highlight(
-          f.el,
-          false
-        );
-
-        continue;
-      }
-
-
-      // --------------------------------------------
-      // Sensitive fields are not automatically filled.
-      // --------------------------------------------
-
-      if (m.sensitive) {
-
-        needsAttention.push({
-
-          descriptor: f,
-
-          reason:
-            "sensitive",
-
-          mapping: m,
-
-          suggestedValue:
-            value
-
-        });
-
-        this.highlight(
-          f.el,
-          false
-        );
-
-        continue;
-      }
-
-
-      // --------------------------------------------
-      // IMPORTANT:
-      //
-      // Do NOT reject a normal field merely because
-      // the mapper marked it ambiguous.
-      //
-      // If the field has a profile value and its
-      // mapping has reasonable confidence, fill it.
-      // --------------------------------------------
-
-      const confidence =
-        Number(m.confidence || 0);
-
-
-      if (
-        m.ambiguous &&
-        confidence < 0.50
-      ) {
-
-        needsAttention.push({
-
-          descriptor: f,
-
-          reason:
-            "ambiguous",
-
-          mapping: m,
-
-          suggestedValue:
-            value
-
-        });
-
-        this.highlight(
-          f.el,
-          false
-        );
-
-        continue;
-      }
-
-
-      // --------------------------------------------
-      // Actually write the value.
-      // --------------------------------------------
-
-      const ok =
-        this.setValue(
-          f.el,
-          value
-        );
-
-
-      if (ok) {
-
-        filled.push({
-
-          fieldKey:
-            m.fieldKey,
-
-          label:
-            window.JA_FieldMapper.label(
-              m.fieldKey
-            ),
-
-          value:
-            String(value)
-        });
-
-        this.highlight(
-          f.el,
-          true
-        );
-
-      } else {
-
-        needsAttention.push({
-
-          descriptor: f,
-
-          reason:
-            "could-not-set",
-
-          mapping: m,
-
-          suggestedValue:
-            value
-
-        });
-
-        this.highlight(
-          f.el,
-          false
-        );
-      }
-    }
-
-
-    return {
-
-      filled,
-
-      needsAttention,
-
-      total:
-        fields.length
-    };
+    return !!String(el.isContentEditable ? el.textContent : el.value || "").trim();
   },
-
-
-  // --------------------------------------------------
-  // Manually fill one field after user chooses a key.
-  // --------------------------------------------------
-
-  fillOne(
-    el,
-    profile,
-    fieldKey
-  ) {
-
-    if (
-      !el ||
-      !profile ||
-      !fieldKey ||
-      this.isProtectedField(el)
-    ) {
-      return false;
+  isSensitive(f, m) {
+    const text = [f.label, f.name, f.id, f.ariaLabel, f.placeholder, f.autocomplete].join(" ").replace(/[_-]/g," ");
+    return m?.sensitive || ["workAuthorization","willingToRelocate","dateOfBirth"].includes(m?.fieldKey) ||
+      /\b(password|passcode|otp|verification code|social security|ssn|aadhaar|aadhar|passport|national id|pan number|tax id|bank account|card number|cvv|gender|religion|ethnicity|race|disability|salary|compensation|work authorization|visa|sponsorship|relocat\w*|birth date|date of birth)\b/i.test(text);
+  },
+  setValue(el, value) {
+    if (this.isProtectedField(el) || this.hasValue(el) || value == null || !String(value).trim()) return false;
+    if (el.tagName === "SELECT") return this.setSelect(el, value);
+    let text = String(value);
+    if (el.type === "number" && !/^-?\d+(?:\.\d+)?$/.test(text.trim())) return false;
+    if (el.type === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+    if (el.maxLength >= 0 && text.length > el.maxLength) return false;
+    try {
+      if (el.isContentEditable) el.textContent = text;
+      else {
+        const proto = el.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+        if (setter) setter.call(el, text); else el.value = text;
+        if (!el.value) return false;
+      }
+      el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      return true;
+    } catch { return false; }
+  },
+  setSelect(el, value) {
+    const wanted = String(value).toLowerCase().trim();
+    const options = Array.from(el.options || []).filter(o => !o.disabled && !o.parentElement?.disabled && o.value);
+    const normalize = v => String(v).toLowerCase().trim();
+    let option = options.find(o => normalize(o.value) === wanted) || options.find(o => normalize(o.textContent) === wanted);
+    // Partial matches are only accepted when unambiguous.
+    if (!option && wanted.length >= 3) {
+      const partial = options.filter(o => normalize(o.textContent).includes(wanted));
+      if (partial.length === 1) option = partial[0];
     }
+    if (!option) return false;
+    el.value = option.value;
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+    return el.value === option.value;
+  },
+  highlight(el, ok) {
+    if (!el) return;
+    el.classList.remove("ja-filled", "ja-attention");
+    el.classList.add(ok ? "ja-filled" : "ja-attention");
+    setTimeout(() => el.classList.remove("ja-filled", "ja-attention"), 2500);
+  },
+  async run(fields, profile, { useBackendForAmbiguous = true } = {}) {
+    const filled = [], needsAttention = [], unresolved = [];
+    if (!Array.isArray(fields) || !profile) return { filled, needsAttention, total: 0 };
+    const mapper = window.JA_FieldMapper;
+    const mark = (f, m, reason) => {
+      needsAttention.push({ descriptor: f, reason, mapping: m });
+      if (reason !== "already-filled") this.highlight(f.el, false);
+    };
+    const fill = (f, m) => {
+      if (this.isProtectedField(f.el)) return;
+      if (this.hasValue(f.el)) return mark(f,m,"already-filled");
+      if (this.isSensitive(f,m)) return mark(f,m,"sensitive");
+      if (!m?.fieldKey || m.confidence < 0.5 || (m.ambiguous && m.confidence < 0.75)) return mark(f,m,"ambiguous");
+      const value = mapper.resolveValue(profile,m.fieldKey);
+      if (value == null || !String(value).trim()) return mark(f,m,"no-data");
+      if (!this.setValue(f.el,value)) return mark(f,m,"could-not-set");
+      filled.push({fieldKey:m.fieldKey,label:mapper.label(m.fieldKey),value:String(value)});
+      this.highlight(f.el,true);
+    };
 
-    const value =
-      window.JA_FieldMapper.resolveValue(
-        profile,
-        fieldKey
-      );
-
-    if (
-      value == null ||
-      String(value).trim() === ""
-    ) {
-      return false;
+    // The local pass runs immediately and never waits for the network.
+    for (const f of fields) {
+      if (!f?.el || this.isProtectedField(f.el)) continue;
+      const mapping = mapper.map(f);
+      if (this.hasValue(f.el)) { mark(f,mapping,"already-filled"); continue; }
+      if (this.isSensitive(f,mapping)) { mark(f,mapping,"sensitive"); continue; }
+      if (!mapping.fieldKey || mapping.confidence < 0.5 || (mapping.ambiguous && mapping.confidence < 0.75)) unresolved.push({f,m:mapping});
+      else fill(f,mapping);
     }
-
-    return this.setValue(
-      el,
-      value
-    );
+    // Only safe, unresolved field labels go to the backend; never field values or surrounding page text.
+    if (useBackendForAmbiguous && unresolved.length && window.JA_Api?.formMapping) {
+      try {
+        const batch = unresolved.slice(0, 60);
+        const response = await window.JA_Api.formMapping(batch.map(({f}) => ({
+          label:String(f.label || "").slice(0,150), placeholder:String(f.placeholder || "").slice(0,150),
+          name:String(f.name || "").slice(0,100), id:String(f.id || "").slice(0,100),
+          ariaLabel:String(f.ariaLabel || "").slice(0,150), autocomplete:String(f.autocomplete || ""), type:f.type
+        })));
+        batch.forEach((x,i) => {
+          const candidate = response?.results?.[i];
+          if (candidate?.fieldKey && candidate.confidence > x.m.confidence && !candidate.ambiguous) x.m=candidate;
+        });
+      } catch { /* Offline: local results remain available. */ }
+    }
+    for (const {f,m} of unresolved) fill(f,m);
+    return {filled,needsAttention,total:fields.length};
+  },
+  fillOne(el, profile, fieldKey) {
+    if (this.isProtectedField(el) || this.hasValue(el) || !profile || !fieldKey) return false;
+    return this.setValue(el, window.JA_FieldMapper.resolveValue(profile,fieldKey));
   }
 };
-
-
-if (typeof window !== "undefined") {
-  window.JA_Autofill = Autofill;
-}
+if (typeof window !== "undefined") window.JA_Autofill = Autofill;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import api, { apiError } from "@/lib/api";
 import { Layout, PageHeader } from "@/components/Layout";
@@ -9,12 +9,13 @@ import { Bookmark, Trash2, ExternalLink, ListPlus } from "lucide-react";
 export default function SavedJobs() {
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  const load = () => {
-    setLoading(true);
-    api.get("/job").then((res) => setJobs(res.data.jobs)).finally(() => setLoading(false));
-  };
-  useEffect(load, []);
+  const load = useCallback(() => {
+    setLoading(true); setError("");
+    return api.get("/job").then(res => setJobs(res.data.jobs || [])).catch(err => setError(apiError(err))).finally(() => setLoading(false));
+  }, []);
+  useEffect(() => { load(); }, [load]);
 
   const remove = async (id) => {
     try { await api.delete(`/job/${id}`); setJobs((p) => p.filter((j) => j._id !== id)); toast.success("Removed"); }
@@ -31,7 +32,7 @@ export default function SavedJobs() {
   return (
     <Layout>
       <PageHeader title="Saved Jobs" subtitle="Jobs you've bookmarked for later, with their match scores." />
-      {loading ? (
+      {error ? <div role="alert" className="py-8 text-muted-foreground">{error} <Button variant="outline" onClick={load}>Retry</Button></div> : loading ? (
         <div className="py-16 text-center text-muted-foreground">Loading…</div>
       ) : jobs.length === 0 ? (
         <div className="border border-dashed border-border rounded-lg p-16 text-center">

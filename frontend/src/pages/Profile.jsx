@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Loader2, Plus, Trash2, Save } from "lucide-react";
 
-const toList = (arr) => (Array.isArray(arr) ? arr.join(", ") : "");
+const toList = (arr) => (Array.isArray(arr) ? arr.join(", ") : typeof arr === "string" ? arr : "");
 const fromList = (str) => String(str || "").split(",").map((s) => s.trim()).filter(Boolean);
 
 function Field({ label, value, onChange, placeholder, testid, type = "text" }) {
@@ -24,10 +24,16 @@ function Field({ label, value, onChange, placeholder, testid, type = "text" }) {
 export default function Profile() {
   const [p, setP] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    api.get("/profile").then((res) => setP(normalize(res.data.profile)));
-  }, []);
+    const controller = new AbortController();
+    setError("");
+    api.get("/profile", { signal: controller.signal }).then(res => setP(normalize(res.data.profile || {})))
+      .catch(err => { if (!controller.signal.aborted) setError(apiError(err)); });
+    return () => controller.abort();
+  }, [attempt]);
 
   function normalize(profile) {
     return {
@@ -42,7 +48,7 @@ export default function Profile() {
   }
 
   const setSection = (sec, key, val) => setP((prev) => ({ ...prev, [sec]: { ...prev[sec], [key]: val } }));
-  const setArrayField = (sec, key, val) => setSection(sec, key, fromList(val));
+  const setArrayField = (sec, key, val) => setSection(sec, key, val);
 
   const addRow = (sec, template) => setP((prev) => ({ ...prev, [sec]: [...prev[sec], template] }));
   const updateRow = (sec, i, key, val) =>
@@ -52,7 +58,10 @@ export default function Profile() {
   const save = async () => {
     setSaving(true);
     try {
-      const { data } = await api.put("/profile", p);
+      const payload = { ...p, professional: { ...p.professional }, other: { ...p.other } };
+      for (const key of ["skills", "programmingLanguages", "frameworks", "tools"]) if (typeof payload.professional[key] === "string") payload.professional[key] = fromList(payload.professional[key]);
+      for (const key of ["certifications", "achievements", "preferredLocations"]) if (typeof payload.other[key] === "string") payload.other[key] = fromList(payload.other[key]);
+      const { data } = await api.put("/profile", payload);
       setP(normalize(data.profile));
       toast.success("Profile saved");
     } catch (err) {
@@ -62,6 +71,7 @@ export default function Profile() {
     }
   };
 
+  if (error) return <Layout><div className="py-20 text-center text-muted-foreground" role="alert">{error}<Button className="ml-3" onClick={() => setAttempt(n => n + 1)}>Retry</Button></div></Layout>;
   if (!p) return <Layout><div className="py-20 text-center text-muted-foreground">Loading profile…</div></Layout>;
 
   return (

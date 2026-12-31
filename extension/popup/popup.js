@@ -6,31 +6,18 @@ const content =
 
 
 async function init() {
-  const token =
-    await S.getToken();
-
-  const backend =
-    await S.getBackendUrl();
-
-
-  if (token && backend) {
+  const {token, backendUrl, user} = await S.get(["token","backendUrl","user"]);
+  if (token && backendUrl && user) {
+    renderDashboard(user);
     try {
-      const { user } =
-        await ApiClient.me();
-
-      renderDashboard(user);
-
-      return;
-
-    } catch (e) {
-      await S.clearAuth();
+      await ApiClient.me();
+    } catch (err) {
+      if (err.status === 401) renderLogin();
     }
+    return;
   }
-
-
   renderLogin();
 }
-
 
 /* ---------------------------------
    LOGIN
@@ -73,7 +60,8 @@ function renderLogin() {
     "click",
     async () => {
 
-      const backendUrl =
+      if (btn.disabled) return;
+      let backendUrl =
         document
           .getElementById("backend")
           .value
@@ -124,9 +112,11 @@ function renderLogin() {
 
       try {
 
-        await S.set({
-          backendUrl
-        });
+        const url = new URL(backendUrl);
+        if (url.username || url.password || url.search || url.hash || (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost","127.0.0.1"].includes(url.hostname)))) throw new Error("Enter a valid HTTPS backend URL.");
+        backendUrl = url.href.replace(/\/+$/,"").replace(/\/api$/,"");
+        await S.clearAuth();
+        await S.set({ backendUrl });
 
 
         const {
@@ -288,8 +278,8 @@ async function renderDashboard(user) {
    * Frontend routes
    */
 
-  const frontend =
-    "http://localhost:3000";
+  const backend = await S.getBackendUrl();
+  const frontend = /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(backend) ? "http://localhost:3000" : "https://jobassist-frontend-02.onrender.com";
 
 
   const openTab =
@@ -338,6 +328,23 @@ async function renderDashboard(user) {
       () => openTab("/applications")
     );
 
+
+  const fillCurrent = document.getElementById("fill-current");
+  fillCurrent?.addEventListener("click", async () => {
+    fillCurrent.disabled = true;
+    const msg = document.getElementById("application-msg");
+    try {
+      const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+      if (!tab?.id) throw new Error("Open a supported application page first.");
+      const result = await chrome.tabs.sendMessage(tab.id,{type:"AUTO_FILL_APPLICATION"});
+      if (!result?.ok) throw new Error("Open the JobAssist panel to review the form.");
+      msg.className = "msg success";
+      msg.textContent = `${result.filled} filled. Review the remaining fields.`;
+    } catch(err) {
+      msg.className = "msg error";
+      msg.textContent = "Could not autofill this tab. Reload the application page, then try again.";
+    } finally { fillCurrent.disabled = false; }
+  });
 
   /*
    * Application URL
@@ -545,6 +552,8 @@ async function renderDashboard(user) {
    * Load profile completion + resume
    */
 
+  const cacheToken = await S.getToken();
+  ApiClient.getProfile().then(profile => S.setProfileCache(profile.profile, cacheToken)).catch(() => {});
   try {
 
     const [
@@ -630,28 +639,6 @@ async function renderDashboard(user) {
         "None uploaded";
     }
 
-
-    /*
-     * Cache profile locally
-     */
-
-    try {
-
-      const profile =
-        await ApiClient.getProfile();
-
-
-      await S.setProfileCache(
-        profile.profile
-      );
-
-    } catch (e) {
-
-      /*
-       * Profile caching is optional.
-       */
-
-    }
 
   } catch (e) {
 

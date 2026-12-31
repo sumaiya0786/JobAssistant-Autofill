@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import api, { apiError } from "@/lib/api";
 import { Layout, PageHeader } from "@/components/Layout";
@@ -16,12 +16,20 @@ export default function JobAnalyzer() {
   const [description, setDescription] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
+  const [resultInput, setResultInput] = useState(null);
+  const [pendingAction, setPendingAction] = useState("");
+  const actionLock = useRef(false);
+  const stale = resultInput && (title !== resultInput.title || company !== resultInput.company || description !== resultInput.description);
 
   const analyze = async () => {
     if (description.trim().length < 10) { toast.error("Paste a job description first"); return; }
+    if (loading) return;
     setLoading(true);
+    setResult(null);
+    const input = { title, company, description };
     try {
-      const { data } = await api.post("/job/match", { title, company, description });
+      const { data } = await api.post("/job/match", input, {timeout:60000});
+      setResultInput(input);
       setResult(data);
     } catch (err) {
       toast.error(apiError(err));
@@ -31,15 +39,19 @@ export default function JobAnalyzer() {
   };
 
   const saveJob = async () => {
+    if (stale || actionLock.current) return;
+    actionLock.current=true; setPendingAction("save");
     try {
-      await api.post("/job/save", { title: result?.analysis?.title || title, company: result?.analysis?.company || company, url, description });
+      await api.post("/job/save", { ...resultInput, url }, {timeout:60000});
       toast.success("Job saved");
     } catch (err) {
       toast.error(apiError(err));
-    }
+    } finally { actionLock.current=false; setPendingAction(""); }
   };
 
   const addToTracker = async () => {
+    if (stale || actionLock.current) return;
+    actionLock.current=true; setPendingAction("track");
     try {
       await api.post("/applications", {
         company: result?.analysis?.company || company || "Unknown",
@@ -51,7 +63,7 @@ export default function JobAnalyzer() {
       toast.success("Added to Application Tracker");
     } catch (err) {
       toast.error(apiError(err));
-    }
+    } finally { actionLock.current=false; setPendingAction(""); }
   };
 
   return (
@@ -101,9 +113,10 @@ export default function JobAnalyzer() {
                     <p className="text-sm mt-3 font-medium text-primary">{result.match.recommendation}</p>
                   </div>
                 </div>
+                {stale && <p className="mt-3 text-sm text-amber-300">Job details changed. Analyze again before saving or tracking.</p>}
                 <div className="flex gap-2 mt-5">
-                  <Button size="sm" variant="outline" className="rounded-md gap-1.5" onClick={saveJob} data-testid="save-job-button"><Bookmark className="h-4 w-4" /> Save Job</Button>
-                  <Button size="sm" variant="outline" className="rounded-md gap-1.5" onClick={addToTracker} data-testid="add-tracker-button"><ListPlus className="h-4 w-4" /> Track</Button>
+                  <Button size="sm" variant="outline" className="rounded-md gap-1.5" onClick={saveJob} disabled={!!pendingAction || stale} data-testid="save-job-button"><Bookmark className="h-4 w-4" /> Save Job</Button>
+                  <Button size="sm" variant="outline" className="rounded-md gap-1.5" onClick={addToTracker} disabled={!!pendingAction || stale} data-testid="add-tracker-button"><ListPlus className="h-4 w-4" /> Track</Button>
                 </div>
               </div>
 

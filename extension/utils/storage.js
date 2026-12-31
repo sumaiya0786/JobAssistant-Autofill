@@ -129,11 +129,8 @@ const Storage = {
     user
   ) {
 
-    await this.set({
-      backendUrl,
-      token,
-      user
-    });
+    await this.remove(["profileCache", "profileCachedAt", "profileCacheOwner"]);
+    await this.set({ backendUrl, token, user });
   },
 
 
@@ -141,7 +138,7 @@ const Storage = {
 
     await this.remove([
       "token",
-      "user"
+      "user", "profileCache", "profileCachedAt", "profileCacheOwner"
     ]);
   },
 
@@ -150,33 +147,18 @@ const Storage = {
   // PROFILE CACHE
   // --------------------------------------------------
 
-  async getProfileCache() {
-
-    const {
-      profileCache
-    } = await this.get(
-      "profileCache"
-    );
-
-    return profileCache || null;
+  async getProfileCache(maxAge = 60000) {
+    const stored = await this.get(["profileCache", "profileCachedAt", "profileCacheOwner", "user", "backendUrl", "token"]);
+    if (!stored.token || !stored.user || stored.profileCacheOwner !== `${stored.backendUrl}:${stored.user.id || stored.user.email}` ||
+        Date.now() - Number(stored.profileCachedAt || 0) > maxAge) return null;
+    return stored.profileCache || null;
   },
-
-
-  async setProfileCache(
-    profile
-  ) {
-
-    await this.set({
-
-      profileCache:
-        profile,
-
-      profileCachedAt:
-        Date.now()
-
-    });
+  async setProfileCache(profile, expectedToken) {
+    const stored = await this.get(["user", "backendUrl", "token"]);
+    if (!profile || !stored.token || !stored.user || expectedToken !== stored.token) return;
+    await this.set({ profileCache: profile, profileCachedAt: Date.now(),
+      profileCacheOwner: `${stored.backendUrl}:${stored.user.id || stored.user.email}` });
   },
-
 
   // --------------------------------------------------
   // GET SAVED USER

@@ -32,7 +32,7 @@ async function jobAnalysis(req, res, next) {
   try {
     const { description, title, company } = req.body || {};
     if (!description) return res.status(400).json({ error: "Job description is required" });
-    const analysis = await gemini.analyzeJobDescription({ description, title, company });
+    const analysis = await gemini.analyzeJobDescription({ description, title, company, cacheScope: String(req.userId || "") });
     res.json({ analysis });
   } catch (err) {
     next(err);

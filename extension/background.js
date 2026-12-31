@@ -1,188 +1,52 @@
-// Background service worker (MV3).
-// Handles extension installation and application autofill.
-// IMPORTANT: This script NEVER submits application forms.
-
-chrome.runtime.onInstalled.addListener((details) => {
-  if (details.reason === "install") {
-    chrome.storage.local.get("onboarded", ({ onboarded }) => {
-      if (!onboarded) {
-        chrome.storage.local.set({ onboarded: true });
-      }
-    });
+// Open an explicitly requested application and fill only on the requested origin.
+// No submission, no background filling of arbitrary pages.
+chrome.runtime.onInstalled.addListener(() => chrome.storage.local.set({onboarded:true}));
+chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
+  if (message?.type !== "OPEN_APPLICATION") return;
+  let url;
+  try {
+    url = new URL(String(message.url || "").trim());
+    if (!["http:","https:"].includes(url.protocol) || url.username || url.password) throw new Error();
+  } catch {
+    sendResponse({ok:false,error:"Please enter a valid application URL."});
+    return;
   }
+  chrome.tabs.create({url:url.href}, tab => {
+    if (chrome.runtime.lastError || !Number.isInteger(tab?.id)) {
+      sendResponse({ok:false,error:"Could not open application."}); return;
+    }
+    sendResponse({ok:true,tabId:tab.id});
+    waitForApplication(tab.id,url.origin);
+  });
+  return true;
 });
-
-// ------------------------------------------------------------
-// OPEN APPLICATION + AUTO-FILL
-// ------------------------------------------------------------
-
-chrome.runtime.onMessage.addListener(
-  (message, sender, sendResponse) => {
-    if (!message || message.type !== "OPEN_APPLICATION") {
-      return;
-    }
-
-    const url = String(message.url || "").trim();
-
-    if (!url) {
-      sendResponse({
-        ok: false,
-        error: "Application URL is required."
-      });
-      return;
-    }
-
-    let parsedUrl;
-
-    try {
-      parsedUrl = new URL(url);
-
-      if (
-        !["http:", "https:"].includes(
-          parsedUrl.protocol
-        )
-      ) {
-        throw new Error("Invalid protocol");
-      }
-    } catch (error) {
-      sendResponse({
-        ok: false,
-        error: "Please enter a valid application URL."
-      });
-      return;
-    }
-
-    chrome.tabs.create(
-      {
-        url: parsedUrl.href
-      },
-      (tab) => {
-        if (chrome.runtime.lastError) {
-          sendResponse({
-            ok: false,
-            error:
-              chrome.runtime.lastError.message
-          });
-          return;
-        }
-
-        if (!tab || !Number.isInteger(tab.id)) {
-          sendResponse({
-            ok: false,
-            error: "Could not create application tab."
-          });
-          return;
-        }
-
-        const tabId = tab.id;
-
-        sendResponse({
-          ok: true,
-          tabId
-        });
-
-        waitForApplicationPage(tabId);
-      }
-    );
-
-    return true;
-  }
-);
-
-// ------------------------------------------------------------
-// WAIT FOR APPLICATION PAGE
-// ------------------------------------------------------------
-
-function waitForApplicationPage(tabId) {
-  let autofillSent = false;
-  let timeoutId = null;
-
-  const sendAutofillMessage = () => {
-    if (autofillSent) {
-      return;
-    }
-
-    autofillSent = true;
-
-    chrome.tabs.onUpdated.removeListener(
-      handleTabUpdate
-    );
-
-    if (timeoutId) {
-      clearTimeout(timeoutId);
-      timeoutId = null;
-    }
-
-    chrome.tabs.sendMessage(
-      tabId,
-      {
-        type: "AUTO_FILL_APPLICATION"
-      },
-      () => {
-        // Ignore pages where the content script
-        // cannot receive messages.
-        void chrome.runtime.lastError;
-      }
-    );
+function waitForApplication(tabId,expectedOrigin) {
+  let started=false, timer;
+  const cleanup=() => {
+    clearTimeout(timer);
+    chrome.tabs.onUpdated.removeListener(onUpdated);
+    chrome.tabs.onRemoved.removeListener(onRemoved);
   };
-
-  const handleTabUpdate = (
-    updatedTabId,
-    changeInfo
-  ) => {
-    if (updatedTabId !== tabId) {
-      return;
-    }
-
-    if (changeInfo.status !== "complete") {
-      return;
-    }
-
-    // Give content.js time to initialize.
-    setTimeout(
-      sendAutofillMessage,
-      700
-    );
-  };
-
-  chrome.tabs.onUpdated.addListener(
-    handleTabUpdate
-  );
-
-  // Safety check in case the page finished loading
-  // before the listener was attached.
-  chrome.tabs.get(
-    tabId,
-    (tab) => {
-      if (chrome.runtime.lastError) {
-        chrome.tabs.onUpdated.removeListener(
-          handleTabUpdate
-        );
+  const onRemoved=id => {if(id===tabId) cleanup();};
+  const send = async () => {
+    if(started)return;
+    started=true;
+    cleanup();
+    // document_idle may not have run yet. Retry only if no receiver exists.
+    for(let i=0;i<5;i++) {
+      try {
+        const current=await chrome.tabs.get(tabId);
+        if(!current?.url || new URL(current.url).origin!==expectedOrigin)return;
+        await chrome.tabs.sendMessage(tabId,{type:"AUTO_FILL_APPLICATION",expectedOrigin});
         return;
-      }
-
-      if (tab && tab.status === "complete") {
-        timeoutId = setTimeout(
-          sendAutofillMessage,
-          700
-        );
+      } catch {
+        await new Promise(resolve=>setTimeout(resolve,350));
       }
     }
-  );
-
-  // Final fallback for slow/dynamic pages.
-  timeoutId = setTimeout(
-    sendAutofillMessage,
-    5000
-  );
+  };
+  const onUpdated=(id,change)=>{if(id===tabId && change.status==="complete") send();};
+  chrome.tabs.onUpdated.addListener(onUpdated);
+  chrome.tabs.onRemoved.addListener(onRemoved);
+  timer=setTimeout(cleanup,20000);
+  chrome.tabs.get(tabId).then(tab=>{if(tab.status==="complete")send();}).catch(cleanup);
 }
-
-// ------------------------------------------------------------
-// CLEAN UP CLOSED TABS
-// ------------------------------------------------------------
-
-chrome.tabs.onRemoved.addListener((tabId) => {
-  // No persistent state is required.
-  // The page closing simply ends the autofill flow.
-  void tabId;
-});

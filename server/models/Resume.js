@@ -22,4 +22,6 @@ const ResumeSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+ResumeSchema.index({ userId: 1, createdAt: -1 });
+ResumeSchema.index({ userId: 1, isActive: 1, createdAt: -1 });
 module.exports = mongoose.model("Resume", ResumeSchema);

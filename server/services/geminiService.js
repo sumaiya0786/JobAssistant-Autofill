@@ -3,6 +3,9 @@ const { GoogleGenAI } = require("@google/genai");
 const { extractSkills } = require("../utils/skills");
 
 const AI_PROVIDER = process.env.AI_PROVIDER || "mock";
+const { createHash } = require("node:crypto");
+const analysisCache = new Map();
+const pending = new Map();
 
 let geminiClient;
 
@@ -283,16 +286,21 @@ async function analyzeWithMock({ description, title, company }) {
 }
 
 // Public AI interface
-async function analyzeJobDescription({ description, title, company }) {
-  if (!description || !String(description).trim()) {
-    throw new Error("Job description is required");
-  }
-
-  if (AI_PROVIDER === "gemini") {
-    return analyzeWithGemini({ description, title, company });
-  }
-
-  return analyzeWithMock({ description, title, company });
+async function analyzeJobDescription({ description, title, company, cacheScope = "" }) {
+  if (!description || !String(description).trim()) throw new Error("Job description is required");
+  const input = { description, title, company };
+  const key = createHash("sha256").update(JSON.stringify([cacheScope, AI_PROVIDER, process.env.GEMINI_MODEL, description, title, company])).digest("hex");
+  const cached = analysisCache.get(key);
+  if (cached && cached.expires > Date.now()) return structuredClone(cached.value);
+  if (pending.has(key)) return structuredClone(await pending.get(key));
+  const task = (AI_PROVIDER === "gemini" ? analyzeWithGemini(input) : analyzeWithMock(input)).then(value => {
+    if (analysisCache.size >= 100) analysisCache.delete(analysisCache.keys().next().value);
+    analysisCache.set(key, { value, expires: Date.now() + 300000 });
+    return value;
+  });
+  pending.set(key, task);
+  try { return structuredClone(await task); }
+  finally { pending.delete(key); }
 }
 
 async function analyzeResume(text) {

@@ -854,6 +854,7 @@
     // RESULT
     // ----------------------------------------------------------
 
+    if (state.result?.error) html += `<div class="ja-status warning">${escapeHtml(state.result.error)}</div>`;
     if (state.result) {
 
       const filled =
@@ -920,6 +921,7 @@
           let reason =
             "Could not confidently identify";
 
+          if (item.reason === "already-filled") reason = "Existing value kept";
           if (item.reason === "no-data") {
             reason = "No data in your profile";
           }
@@ -1035,70 +1037,33 @@
   // LOAD PROFILE
   // ------------------------------------------------------------
 
+  let profileRequest = null;
   async function loadProfile() {
-
-    return safeAsync(async () => {
-
-      // First use cached profile.
-      if (window.JA_Storage) {
-
-        const cached =
-          await window.JA_Storage
-            .getProfileCache();
-
-        if (cached) {
-          state.profile = cached;
+    if (profileRequest) return profileRequest;
+    profileRequest = safeAsync(async () => {
+      const S = window.JA_Storage;
+      const token = await S.getToken();
+      if (!token || !await checkAuth()) { state.profile = null; return null; }
+      const cached = await S.getProfileCache(60000);
+      if (cached) { state.profile = cached; return cached; }
+      try {
+        const result = await window.JA_Api.getProfile();
+        if (token !== await S.getToken()) return null;
+        if (result?.profile) {
+          state.profile = result.profile;
+          await S.setProfileCache(state.profile, token);
+          return state.profile;
         }
+      } catch (error) {
+        if (isContextInvalidated(error)) { state.destroyed = true; return null; }
       }
-
-
-      // Then try fresh profile from backend.
-      if (
-        window.JA_Api &&
-        typeof window.JA_Api.getProfile ===
-        "function"
-      ) {
-
-        try {
-
-          const profile =
-            await window.JA_Api.getProfile();
-
-          if (profile) {
-
-            state.profile =
-              profile.profile ||
-              profile;
-
-            if (
-              window.JA_Storage &&
-              typeof window.JA_Storage
-                .setProfileCache === "function"
-            ) {
-
-              await window.JA_Storage
-                .setProfileCache(
-                  state.profile
-                );
-            }
-          }
-
-        } catch (error) {
-
-          if (isContextInvalidated(error)) {
-            state.destroyed = true;
-            return null;
-          }
-
-          // Backend may be unavailable.
-          // Cached profile can still be used.
-        }
-      }
-
+      // Do not reuse data from an expired or signed-out account.
+      if (token !== await S.getToken()) { state.profile = null; return null; }
+      state.profile = await S.getProfileCache(300000);
       return state.profile;
     });
+    try { return await profileRequest; } finally { profileRequest = null; }
   }
-
 
   // ------------------------------------------------------------
   // DETECT FORM
@@ -1143,103 +1108,35 @@
   // RUN AUTOFILL
   // ------------------------------------------------------------
 
+  let filling = false;
   async function runAutofill() {
-
-    if (state.destroyed) return;
-
-    if (!state.profile) {
-
-      await loadProfile();
-
-      if (state.destroyed) return;
-    }
-
-
-    if (!state.profile) {
-
-      state.result = {
-        filled: [],
-        needsAttention: [],
-        total: state.fields.length,
-      };
-
-      renderBody();
-
-      return;
-    }
-
-
+    if (state.destroyed || filling) return {ok:false};
+    filling = true;
     state.loading = true;
-
+    document.getElementById("ja-panel")?.classList.add("ja-open");
     renderBody();
-
-
     try {
-
+      state.authed = Boolean(await checkAuth());
+      const profile = state.authed ? await loadProfile() : null;
+      if (!profile || state.destroyed) {
+        state.authed = Boolean(await checkAuth());
+        state.result = {filled:[],needsAttention:[],total:0,error:"Sign in or connect to the backend to load your profile."};
+        return {ok:false};
+      }
       detectForm();
-
-
-      if (
-        !window.JA_Autofill ||
-        typeof window.JA_Autofill.run !==
-          "function"
-      ) {
-
-        throw new Error(
-          "Autofill engine is unavailable."
-        );
-      }
-
-
-      const result =
-        await window.JA_Autofill.run(
-          state.fields,
-          state.profile,
-          {
-            useBackendForAmbiguous: true,
-          }
-        );
-
-
-      if (state.destroyed) return;
-
+      const result = await window.JA_Autofill.run(state.fields, profile, {useBackendForAmbiguous:true});
       state.result = result;
-
-    } catch (error) {
-
-      if (isContextInvalidated(error)) {
-
-        state.destroyed = true;
-
-        return;
-      }
-
-
-      console.error(
-        "JobAssist: autofill failed",
-        error
-      );
-
-
-      state.result = {
-        filled: [],
-        needsAttention: [],
-        total: state.fields.length,
-        error:
-          error.message ||
-          "Autofill failed.",
-      };
-
+      return {ok:true,filled:result.filled.length,needsAttention:result.needsAttention.length};
+    } catch(error) {
+      if (isContextInvalidated(error)) state.destroyed = true;
+      state.result = {filled:[],needsAttention:[],total:0,error:error.message || "Autofill failed."};
+      return {ok:false};
     } finally {
-
+      filling = false;
       state.loading = false;
-
-      if (!state.destroyed) {
-        renderBody();
-      }
+      if (!state.destroyed) renderBody();
     }
   }
-
 
   // ------------------------------------------------------------
   // REFRESH + RENDER
@@ -1276,15 +1173,7 @@
         Boolean(authed);
 
 
-      // If authenticated, load profile.
-      if (state.authed) {
-
-        await loadProfile();
-
-        if (state.destroyed) {
-          return;
-        }
-      }
+      if (!state.authed) state.profile = null;
 
 
     } catch (error) {
@@ -1320,36 +1209,29 @@
   // ------------------------------------------------------------
 
   function setupMutationObserver() {
-
-    try {
-
-      const observer =
-        new MutationObserver(() => {
-
-          if (state.destroyed) {
-            observer.disconnect();
-            return;
-          }
-
-          // Only update the field list.
-          // Don't continuously call backend.
-          detectForm();
-        });
-
-
-      observer.observe(
-        document.documentElement,
-        {
-          childList: true,
-          subtree: true,
-        }
-      );
-
-    } catch (error) {
-      // Ignore observer errors.
-    }
+    let timer;
+    const root = document.getElementById("jobassist-root");
+    const observer = new MutationObserver(records => {
+      if (state.destroyed) { observer.disconnect(); return; }
+      // Ignore our own DOM updates and avoid full-page scanning when panel is closed.
+      if (!document.getElementById("ja-panel")?.classList.contains("ja-open") ||
+          records.every(r => root?.contains(r.target))) return;
+      if (filling || state.loading) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (state.destroyed || filling || state.loading || !document.getElementById("ja-panel")?.classList.contains("ja-open")) return;
+        detectForm();
+        renderBody();
+      }, 200);
+    });
+    observer.observe(document.documentElement,{childList:true,subtree:true});
+    chrome.storage.onChanged.addListener((changes,area) => {
+      if (area === "local" && (changes.token || changes.backendUrl || changes.user)) {
+        state.profile = null; state.result = null;
+        if (document.getElementById("ja-panel")?.classList.contains("ja-open") && !filling) refreshAndRender();
+      }
+    });
   }
-
 
   // ------------------------------------------------------------
   // INITIALIZE
@@ -1367,11 +1249,7 @@
 
       createUI();
 
-      detectForm();
-
       setupMutationObserver();
-
-      await refreshAndRender();
 
     } catch (error) {
 
@@ -1421,7 +1299,7 @@
   ) {
 
     chrome.runtime.onMessage.addListener(
-      (message) => {
+      (message, sender, sendResponse) => {
 
         if (
           !message ||
@@ -1434,7 +1312,9 @@
           return;
         }
 
-        runAutofill();
+        if (message.expectedOrigin && message.expectedOrigin !== location.origin) { sendResponse({ok:false,error:"Page redirected; open the panel to review."}); return; }
+        runAutofill().then(sendResponse);
+        return true;
       }
     );
   }

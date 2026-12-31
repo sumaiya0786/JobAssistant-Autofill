@@ -88,3 +88,5 @@ credentials.json
 *.key
 .credentials
 archive.zip
+# Public extension installer is an intentional release artifact.
+!frontend/public/job-assistant-extension.zip
