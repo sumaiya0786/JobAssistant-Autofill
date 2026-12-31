@@ -45,6 +45,11 @@ Built using Node.js, Express.js, and Mongoose.
 
 JobAssist combines a browser-side autofill engine with an authenticated backend. The Chrome extension detects and maps form fields locally first, while the server handles profile synchronization, PDF resume parsing, job description analysis, matching, and application tracking.
 
+![JobAssist system architecture and workflow](docs/jobassist-architecture.webp)
+
+<details>
+<summary>View detailed interactive architecture diagram</summary>
+
 ```mermaid
 flowchart TB
     USER(["Job seeker"])
@@ -87,6 +92,8 @@ flowchart TB
     class DB database
     class FILL,REVIEW,RESULT success
 ```
+
+</details>
 
 - **Smart autofill:** The browser fills confident, supported fields from the user's saved profile. Only unresolved, non-sensitive field descriptors are sent to the backend rule-based mapper; existing values and sensitive fields are left for manual review.
 - **Job analysis:** The configured AI provider extracts the job requirements using Gemini or the deterministic mock extractor. The matching engine independently compares those requirements with actual profile and resume information.
